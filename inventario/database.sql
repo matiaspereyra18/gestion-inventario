@@ -1,0 +1,31 @@
+CREATE DATABASE IF NOT EXISTS inventario CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE inventario;
+CREATE TABLE IF NOT EXISTS usuarios(id INT AUTO_INCREMENT PRIMARY KEY,nombre VARCHAR(100) NOT NULL,usuario VARCHAR(50) UNIQUE NOT NULL,clave VARCHAR(255) NOT NULL,rol ENUM('admin','cajero','deposito','contador') NOT NULL,activo TINYINT DEFAULT 1);
+CREATE TABLE IF NOT EXISTS categorias(id INT AUTO_INCREMENT PRIMARY KEY,nombre VARCHAR(100) NOT NULL);
+CREATE TABLE IF NOT EXISTS depositos(id INT AUTO_INCREMENT PRIMARY KEY,nombre VARCHAR(100) NOT NULL,direccion VARCHAR(200));
+CREATE TABLE IF NOT EXISTS productos(id INT AUTO_INCREMENT PRIMARY KEY,sku VARCHAR(50) UNIQUE NOT NULL,barcode VARCHAR(50),nombre VARCHAR(150) NOT NULL,descripcion TEXT,categoria_id INT,marca VARCHAR(80),unidad VARCHAR(20) DEFAULT 'u',costo DECIMAL(14,4) DEFAULT 0,precio DECIMAL(14,2) DEFAULT 0,stock_min DECIMAL(12,3) DEFAULT 0,stock_max DECIMAL(12,3) DEFAULT 0,activo TINYINT DEFAULT 1,INDEX(barcode),INDEX(nombre),FOREIGN KEY(categoria_id) REFERENCES categorias(id));
+CREATE TABLE IF NOT EXISTS stock(producto_id INT,deposito_id INT,cantidad DECIMAL(12,3) DEFAULT 0,PRIMARY KEY(producto_id,deposito_id),FOREIGN KEY(producto_id) REFERENCES productos(id),FOREIGN KEY(deposito_id) REFERENCES depositos(id));
+CREATE TABLE IF NOT EXISTS movimientos(id INT AUTO_INCREMENT PRIMARY KEY,producto_id INT NOT NULL,deposito_id INT NOT NULL,tipo ENUM('entrada','salida','ajuste','transf_in','transf_out') NOT NULL,cantidad DECIMAL(12,3) NOT NULL,costo DECIMAL(14,4) DEFAULT 0,ref VARCHAR(60),usuario_id INT,fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP,INDEX(producto_id,fecha),FOREIGN KEY(producto_id) REFERENCES productos(id),FOREIGN KEY(deposito_id) REFERENCES depositos(id));
+CREATE TABLE IF NOT EXISTS proveedores(id INT AUTO_INCREMENT PRIMARY KEY,nombre VARCHAR(150) NOT NULL,documento VARCHAR(30),telefono VARCHAR(40),email VARCHAR(100));
+CREATE TABLE IF NOT EXISTS clientes(id INT AUTO_INCREMENT PRIMARY KEY,nombre VARCHAR(150) NOT NULL,documento VARCHAR(30),telefono VARCHAR(40),email VARCHAR(100),limite_credito DECIMAL(14,2) DEFAULT 0);
+CREATE TABLE IF NOT EXISTS compras(id INT AUTO_INCREMENT PRIMARY KEY,proveedor_id INT NOT NULL,deposito_id INT NOT NULL,estado ENUM('pendiente','recibida') DEFAULT 'pendiente',total DECIMAL(14,2) DEFAULT 0,saldo DECIMAL(14,2) DEFAULT 0,fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP,FOREIGN KEY(proveedor_id) REFERENCES proveedores(id),FOREIGN KEY(deposito_id) REFERENCES depositos(id));
+CREATE TABLE IF NOT EXISTS compra_items(id INT AUTO_INCREMENT PRIMARY KEY,compra_id INT NOT NULL,producto_id INT NOT NULL,cantidad DECIMAL(12,3) NOT NULL,costo DECIMAL(14,4) NOT NULL,FOREIGN KEY(compra_id) REFERENCES compras(id),FOREIGN KEY(producto_id) REFERENCES productos(id));
+CREATE TABLE IF NOT EXISTS ventas(id INT AUTO_INCREMENT PRIMARY KEY,tipo ENUM('ticket','factura','nota_credito') DEFAULT 'ticket',cliente_id INT,deposito_id INT NOT NULL,total DECIMAL(14,2) NOT NULL,saldo DECIMAL(14,2) DEFAULT 0,usuario_id INT,fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP,INDEX(fecha),FOREIGN KEY(cliente_id) REFERENCES clientes(id));
+CREATE TABLE IF NOT EXISTS venta_items(id INT AUTO_INCREMENT PRIMARY KEY,venta_id INT NOT NULL,producto_id INT NOT NULL,cantidad DECIMAL(12,3) NOT NULL,precio DECIMAL(14,2) NOT NULL,costo DECIMAL(14,4) NOT NULL,FOREIGN KEY(venta_id) REFERENCES ventas(id),FOREIGN KEY(producto_id) REFERENCES productos(id));
+CREATE TABLE IF NOT EXISTS pagos(id INT AUTO_INCREMENT PRIMARY KEY,venta_id INT,compra_id INT,medio ENUM('efectivo','tarjeta','transferencia') NOT NULL,monto DECIMAL(14,2) NOT NULL,fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS cajas(id INT AUTO_INCREMENT PRIMARY KEY,usuario_id INT NOT NULL,apertura TIMESTAMP DEFAULT CURRENT_TIMESTAMP,monto_apertura DECIMAL(14,2) DEFAULT 0,cierre TIMESTAMP NULL,monto_real DECIMAL(14,2),monto_esperado DECIMAL(14,2),estado ENUM('abierta','cerrada') DEFAULT 'abierta');
+CREATE TABLE IF NOT EXISTS caja_mov(id INT AUTO_INCREMENT PRIMARY KEY,caja_id INT NOT NULL,tipo ENUM('entrada','salida') NOT NULL,monto DECIMAL(14,2) NOT NULL,concepto VARCHAR(150),fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP,FOREIGN KEY(caja_id) REFERENCES cajas(id));
+CREATE TABLE IF NOT EXISTS cuentas(id INT AUTO_INCREMENT PRIMARY KEY,codigo VARCHAR(20) UNIQUE NOT NULL,nombre VARCHAR(100) NOT NULL,tipo ENUM('activo','pasivo','patrimonio','ingreso','egreso') NOT NULL,padre_id INT NULL,FOREIGN KEY(padre_id) REFERENCES cuentas(id));
+CREATE TABLE IF NOT EXISTS asientos(id INT AUTO_INCREMENT PRIMARY KEY,fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP,descripcion VARCHAR(200),ref VARCHAR(60),INDEX(fecha));
+CREATE TABLE IF NOT EXISTS asiento_lineas(id INT AUTO_INCREMENT PRIMARY KEY,asiento_id INT NOT NULL,cuenta_id INT NOT NULL,debe DECIMAL(14,2) DEFAULT 0,haber DECIMAL(14,2) DEFAULT 0,INDEX(cuenta_id),FOREIGN KEY(asiento_id) REFERENCES asientos(id),FOREIGN KEY(cuenta_id) REFERENCES cuentas(id));
+CREATE TABLE IF NOT EXISTS auditoria(id INT AUTO_INCREMENT PRIMARY KEY,usuario_id INT,accion VARCHAR(60),detalle TEXT,fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP);
+
+-- Datos iniciales (se puede importar varias veces sin duplicar)
+INSERT IGNORE INTO usuarios(nombre,usuario,clave,rol) VALUES('Administrador','admin','$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uhAUPZJe','admin');
+INSERT INTO depositos(nombre) SELECT n FROM (SELECT 'Depósito Central' n UNION SELECT 'Sucursal 1') t WHERE NOT EXISTS(SELECT 1 FROM depositos);
+INSERT INTO categorias(nombre) SELECT 'General' FROM DUAL WHERE NOT EXISTS(SELECT 1 FROM categorias);
+INSERT IGNORE INTO cuentas(codigo,nombre,tipo) VALUES('1','ACTIVO','activo'),('2','PASIVO','pasivo'),('3','PATRIMONIO','patrimonio'),('4','INGRESOS','ingreso'),('5','EGRESOS','egreso');
+INSERT IGNORE INTO cuentas(codigo,nombre,tipo,padre_id) SELECT c.codigo,c.nombre,c.tipo,p.id FROM (
+ SELECT '1.1.1' codigo,'Caja' nombre,'activo' tipo,'1' pc UNION SELECT '1.1.2','Bancos','activo','1' UNION SELECT '1.1.3','Cuentas por Cobrar','activo','1' UNION SELECT '1.1.4','Inventario de Mercaderías','activo','1'
+ UNION SELECT '2.1.1','Proveedores (Cuentas por Pagar)','pasivo','2' UNION SELECT '3.1.1','Capital','patrimonio','3'
+ UNION SELECT '4.1.1','Ventas','ingreso','4' UNION SELECT '5.1.1','Costo de Ventas','egreso','5') c JOIN cuentas p ON p.codigo=c.pc;
